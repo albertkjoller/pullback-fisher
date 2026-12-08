@@ -121,23 +121,8 @@ The examples need the `examples` extra: `uv sync --extra examples`.
 
 ## Citing
 
-The methods in `pullfish` are implementations of published work. If you use one, cite the paper it comes from:
-
-| Method | Paper |
-|---|---|
-| `KernelDiffusion` | Roy et al., *Reparameterization invariance in approximate Bayesian inference*, NeurIPS 2024 ([arXiv:2406.03334](https://arxiv.org/abs/2406.03334)) |
-
-```bibtex
-@inproceedings{roy2024reparameterization,
-  title     = {Reparameterization invariance in approximate {B}ayesian inference},
-  author    = {Roy, Hrittik and Miani, Marco and Ek, Carl Henrik and Hennig, Philipp and
-               Pf{\"o}rtner, Marvin and Tatzel, Lukas and Hauberg, S{\o}ren},
-  booktitle = {Advances in Neural Information Processing Systems},
-  year      = {2024},
-}
-```
-
-To cite the software itself, use [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository").
+The methods in `pullfish` implement published work. If you use one, cite the paper it comes from: each method's
+folder in [`examples/`](examples/) names its paper, with a BibTeX entry, as does the estimator's docstring.
 
 ## Contributing
 

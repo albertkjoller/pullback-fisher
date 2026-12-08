@@ -3,7 +3,7 @@
 Kernel diffusion samples parameters that leave a model's predictions on the training data unchanged: the chains
 move along the kernel of the Jacobian, so every step keeps the predictions to first order. The method is from Roy et
 al., *Reparameterization invariance in approximate Bayesian inference*, NeurIPS 2024
-([arXiv:2406.03334](https://arxiv.org/abs/2406.03334)); cite it when you use it.
+([arXiv:2406.03334](https://arxiv.org/abs/2406.03334)); see [Citing](#citing) below.
 
 | Script | What it shows |
 |---|---|
@@ -27,3 +27,18 @@ model (`--n-data`, `--hidden-sizes`, `--training-steps`, `--lr`); and the estima
 Figures are written to `examples/kernel_diffusion/figures/`. [`examples/common.py`](../common.py) holds the shared
 helpers, in the style of [`examples/quickstart.py`](../quickstart.py): the MLP and its training, the datasets, and the flags
 shared across methods. The flags of kernel diffusion itself are in [`cli.py`](cli.py).
+
+## Citing
+
+Kernel diffusion is from Roy et al., *Reparameterization invariance in approximate Bayesian inference*, NeurIPS 2024
+([arXiv:2406.03334](https://arxiv.org/abs/2406.03334)). If you use `KernelDiffusion`, cite:
+
+```bibtex
+@inproceedings{roy2024reparameterization,
+  title     = {Reparameterization invariance in approximate {B}ayesian inference},
+  author    = {Roy, Hrittik and Miani, Marco and Ek, Carl Henrik and Hennig, Philipp and
+               Pf{\"o}rtner, Marvin and Tatzel, Lukas and Hauberg, S{\o}ren},
+  booktitle = {Advances in Neural Information Processing Systems},
+  year      = {2024},
+}
+```
