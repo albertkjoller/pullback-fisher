@@ -61,7 +61,7 @@ $LQ$ ($Q$ orthogonal) changes the whitened Jacobian $A = L^\top J$ to $Q^\top A$
 $A^\top A = J^\top F J$ unchanged. Pick the cheapest stable one, e.g. as the categorical likelihood does with
 
 $$
-L = \operatorname{diag}(\sqrt{p})\,\bigl(I - \beta \sqrt{p}\sqrt{p}^\top\bigr), \qquad \beta = \frac{1}{1 + \sqrt{p_\text{ref}}}.
+L = \mathrm{diag}(\sqrt{p})\,\bigl(I - \beta \sqrt{p}\sqrt{p}^\top\bigr), \qquad \beta = \frac{1}{1 + \sqrt{p_\text{ref}}}.
 $$
 
 Store a likelihood's settings (e.g. `sigma`) as hashable attributes set in `__init__`: likelihoods are static in
