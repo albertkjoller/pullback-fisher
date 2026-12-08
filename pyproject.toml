@@ -1,0 +1,86 @@
+[project]
+name = "pullfish"
+version = "0.0.1"
+description = "Matrix-free pullback Fisher geometry for differentiable models in JAX."
+readme = "README.md"
+authors = [
+    { name = "Albert Kjøller Jacobsen", email = "akjja@dtu.dk" },
+    { name = "Alejandro Valverde Mahou" },
+    { name = "Hrittik Roy" },
+]
+license = "MIT"
+license-files = ["LICENCE.txt"]
+requires-python = ">=3.12"
+keywords = ["jax", "uncertainty-quantification", "bayesian-deep-learning", "information-geometry", "riemannian-geometry"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+# Lower bounds are the oldest versions the tests pass with (CI checks them in the "lowest" job)
+dependencies = [
+    "jax>=0.4.38",
+    "numpy>=1.26",
+    "equinox>=0.11.10",
+    "diffrax>=0.6.2",
+    "lineax>=0.0.7",
+    "matfree>=0.3.1",
+]
+
+[project.urls]
+Repository = "https://github.com/albertkjoller/pullback-fisher"
+Issues = "https://github.com/albertkjoller/pullback-fisher/issues"
+Changelog = "https://github.com/albertkjoller/pullback-fisher/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+examples = [
+    "matplotlib>=3.8",
+    "optax>=0.2.0",
+]
+cuda = [
+    "jax[cuda13]>=0.11.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pullfish"
+module-root = ""
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.17.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+# An explicit, small rule set instead of ruff's defaults: bugs and suspicious code, not style.
+# F: pyflakes (unused imports and variables, undefined names); E4/E7/E9: pycodestyle errors (imports, statements,
+# syntax); B: bugbear (likely bugs, e.g. mutable default arguments, loop variables captured in closures);
+# E501: lines longer than line-length, also in docstrings and comments, which the formatter does not rewrap.
+select = ["E4", "E7", "E9", "F", "B", "E501"]
+ignore = [
+    "E731",  # lambda assignments are fine for short math functions
+    "E741",  # single-letter names such as l, O and I follow the math notation
+    "E743",  # the same, for function names
+    "B905",  # zip without strict=
+]
+
+[tool.ruff.format]
+# collapse calls/collections that fit on one line, even if they end with a trailing comma
+skip-magic-trailing-comma = true
+# code blocks in the docs keep their hand-aligned comments
+exclude = ["*.md"]

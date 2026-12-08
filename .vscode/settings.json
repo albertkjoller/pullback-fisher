@@ -1,0 +1,15 @@
+{
+    // Format with ruff and apply its safe fixes on save, using the settings in pyproject.toml
+    // (needs the Ruff extension, charliermarsh.ruff). Lint problems, e.g. lines over the line-length in pyproject.toml (140), are
+    // underlined as you type; they are not fixed on save.
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
+        }
+    },
+    // A guide at the line length
+    "editor.rulers": [140]
+}
