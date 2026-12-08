@@ -126,7 +126,7 @@ folder in [`examples/`](examples/) names its paper, with a BibTeX entry, as does
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Major changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
