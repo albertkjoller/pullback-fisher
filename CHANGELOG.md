@@ -10,8 +10,10 @@ deprecation period where possible.
 Early development (0.0.1): the API may still change without a deprecation period until 0.1.0.
 
 ### Added
+- `pullfish.methods.solvers`: `SharedSDETerm` and `SharedEulerHeun`, diffrax's Euler–Heun scheme for an SDE whose drift
+  and diffusion share a computation (such as the local geometry), done once per evaluation point instead of once per term.
 - `KernelDiffusion`: diffusion on the kernel of the Jacobian, for any model `apply_fn(params, X)` with a parameter
-  pytree, with diffrax SDE solvers (Euler–Heun by default, or Heun, SPaRK, Euler–Maruyama); `differentiable=True`
+  pytree, with diffrax SDE solvers (Euler–Heun by default, or Heun, Euler–Maruyama); `differentiable=True`
   for gradients through the chains; `sample` (end points only), `sample_paths` (whole chains, thinned with `save_every`), `predict`,
   `predict_proba`, `posterior_predictive`. Its `decomposition="auto"` is the eigendecomposition, the fastest.
 - Likelihoods: Bernoulli, categorical, Gaussian with known and with learned variance, with links from the usual model
