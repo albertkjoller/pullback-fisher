@@ -10,7 +10,7 @@ from helpers import KEY, make_problem, mlp
 import pullfish as pf
 
 
-@pytest.mark.parametrize("solver", ["euler_heun", "heun", "spark", "euler"])
+@pytest.mark.parametrize("solver", ["euler_heun", "heun", "euler"])
 def test_kernel_diffusion(solver):
     params, X = make_problem(3)
     kd = pf.KernelDiffusion(mlp, "classification", 1.0, step_size=1e-3, num_steps=10, solver=solver).fit(params, X)

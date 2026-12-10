@@ -530,7 +530,7 @@ class KernelDiffusion(PullbackEstimator):
             accuracy limit only moves directions that barely change the predictions into the kernel
         step_size: diffusion time per step
         num_steps: steps per chain
-        solver: the diffrax SDE solver, with constant steps: "euler_heun" (the default), "heun" or "spark" solve the
+        solver: the diffrax SDE solver, with constant steps: "euler_heun" (the default) or "heun" solve the
             Stratonovich SDE; "euler" (Euler-Maruyama) the Itô SDE
         differentiable: draw the Brownian motion from a VirtualBrownianTree so gradients can be taken through the
             paths (slower); False uses a cheaper Brownian path that only supports the forward pass.
@@ -547,7 +547,7 @@ class KernelDiffusion(PullbackEstimator):
 
     step_size: float = eqx.field(static=True, default=1e-3, kw_only=True)
     num_steps: int = eqx.field(static=True, default=1000, kw_only=True)
-    solver: Literal["euler_heun", "heun", "spark", "euler"] = eqx.field(static=True, default="euler_heun", kw_only=True)
+    solver: Literal["euler_heun", "heun", "euler"] = eqx.field(static=True, default="euler_heun", kw_only=True)
     differentiable: bool = eqx.field(static=True, default=False, kw_only=True)
     manifold_: PullbackManifold | None = eqx.field(default=None, kw_only=True)  # set by fit
     theta_: jax.Array | None = eqx.field(default=None, kw_only=True)

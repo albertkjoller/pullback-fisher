@@ -8,21 +8,21 @@ import diffrax
 import equinox as eqx
 import jax
 import jax.numpy as jnp
-import lineax as lx
 
 from ..linalg import project_to_kernel
+from .solvers import SharedEulerHeun, SharedSDETerm
 
 if TYPE_CHECKING:
     from ..geometry import PullbackManifold
 
-SOLVERS = ("euler_heun", "heun", "spark", "euler")
+SOLVERS = ("euler_heun", "heun", "euler")
 
-# name -> (solver, Lévy area its Brownian motion needs)
+# name -> solver. Each takes a SharedSDETerm, which builds the local geometry once per evaluation point for both the drift and the
+# diffusion
 _DIFFRAX_SOLVERS = {
-    "euler": (diffrax.Euler, diffrax.BrownianIncrement),  # Itô
-    "euler_heun": (diffrax.EulerHeun, diffrax.BrownianIncrement),  # Stratonovich
-    "heun": (diffrax.Heun, diffrax.BrownianIncrement),  # Stratonovich
-    "spark": (diffrax.SPaRK, diffrax.SpaceTimeLevyArea),  # Stratonovich
+    "euler": diffrax.Euler,  # Itô
+    "euler_heun": SharedEulerHeun,  # Stratonovich
+    "heun": diffrax.Heun,  # Stratonovich
 }
 
 
@@ -35,7 +35,7 @@ def diffuse_on_kernel(
     num_chains: int,
     step_size: float,
     num_steps: int,
-    solver: Literal["euler_heun", "heun", "spark", "euler"] = "euler_heun",
+    solver: Literal["euler_heun", "heun", "euler"] = "euler_heun",
     differentiable: bool = False,
     save_path: bool = True,
     save_every: int = 1,
@@ -55,7 +55,7 @@ def diffuse_on_kernel(
         num_chains: number of chains
         step_size: diffusion time per step
         num_steps: steps per chain
-        solver: "euler_heun" (default), "heun" or "spark" solve the Stratonovich SDE; "euler" (Euler-Maruyama) the Itô SDE
+        solver: "euler_heun" (default) or "heun" solve the Stratonovich SDE; "euler" (Euler-Maruyama) the Itô SDE
         differentiable: draw the Brownian motion from a VirtualBrownianTree, with a checkpointed adjoint, so gradients can be taken through
             the paths. False: an UnsafeBrownianPath, which draws each increment once, which is much cheaper, but only for the forward pass.
         save_path: return the paths. False returns only the end points, so memory does not grow with num_steps (what sampling needs)
@@ -68,7 +68,7 @@ def diffuse_on_kernel(
         raise ValueError(f"unknown solver {solver!r}; use one of {SOLVERS}")
     if not isinstance(save_every, int) or save_every < 1:
         raise ValueError(f"save_every must be a positive int, got {save_every!r}")
-    solver_cls, levy_area = _DIFFRAX_SOLVERS[solver]
+    solver_cls = _DIFFRAX_SOLVERS[solver]
 
     # The state is the subspace coordinates (coords); the Brownian motion lives in the same space
     coords0 = manifold.subspace.project(theta0)
@@ -80,28 +80,31 @@ def diffuse_on_kernel(
     ts = jnp.linspace(t0, t1, num_steps + 1)[jnp.array(saved_steps)]
     saveat = diffrax.SaveAt(ts=ts) if save_path else diffrax.SaveAt(t1=True)
 
-    def f(t, coords, args):  # no drift
-        return jnp.zeros_like(coords)
-
-    def g(t, coords, args):
-        """Diffusion sqrt(2) P_ker(coords), as a matrix-free operator applied to dW by diffrax."""
+    def prepare(t, coords, args):
+        """The local geometry at coords, shared by the drift and the diffusion."""
         # coords are subspace coordinates; rebuild all parameters to get the local geometry there
-        geo = manifold.get_local_geometry(manifold.subspace.embed(coords, theta0), X)
-        return lx.FunctionLinearOperator(lambda dW: bm_factor * project_to_kernel(geo, dW), jax.ShapeDtypeStruct(bm_shape, coords.dtype))
+        return manifold.get_local_geometry(manifold.subspace.embed(coords, theta0), X)
+
+    def drift(geo):  # no drift
+        return jnp.zeros_like(geo.coords_mu)
+
+    def diffusion(geo, dW):
+        """sqrt(2) P_ker dW."""
+        return bm_factor * project_to_kernel(geo, dW)
 
     def single_chain(key):
         if differentiable:
             # a Brownian motion that can be queried consistently, also by the recomputation in the backward pass.
             # tol below the step size, so every step's increment is resolved
-            bm = diffrax.VirtualBrownianTree(t0, t1, step_size / 4, bm_shape, key, levy_area=levy_area)
+            bm = diffrax.VirtualBrownianTree(t0, t1, step_size / 4, bm_shape, key)
             adjoint = diffrax.RecursiveCheckpointAdjoint()
         else:
             # constant steps query each interval exactly once, so fresh increments per query suffice. The default adjoint rejects this path.
-            bm = diffrax.UnsafeBrownianPath(bm_shape, key, levy_area=levy_area)
+            bm = diffrax.UnsafeBrownianPath(bm_shape, key)
             adjoint = diffrax.DirectAdjoint()  # runs the solve as a plain loop
 
-        # Define the SDE as a multi-term: the drift f and the diffusion g, with the Brownian motion bm
-        terms = diffrax.MultiTerm(diffrax.ODETerm(f), diffrax.ControlTerm(g, bm))
+        # The SDE: the drift and the diffusion, with the Brownian motion bm
+        terms = SharedSDETerm(prepare, drift, diffusion, bm)
 
         # Solve the SDE with diffrax, returning the saved times. The solver is a diffrax.SDE solver, with a constant step size.
         sol = diffrax.diffeqsolve(
