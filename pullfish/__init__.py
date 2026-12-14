@@ -2,8 +2,17 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from . import geometry, likelihoods, methods, subspace
-from .estimators import GeometryOptions, KernelDiffusion, NotFittedError, PosteriorEstimator
+from . import distributions, geometry, likelihoods, methods, subspace
+from .distributions import Laplace
+from .estimators import (
+    GeometryOptions,
+    KernelDiffusion,
+    LaplaceApproximation,
+    TangentEstimator,
+    NotFittedError,
+    PosteriorEstimator,
+    PullbackEstimator,
+)
 from .geometry import LocalGeometry, PullbackManifold
 from .likelihoods import BernoulliLikelihood, CategoricalLikelihood, GaussianLikelihoodKnownVariance, GaussianLikelihoodUnknownVariance
 from .methods.diffusion import diffuse_on_kernel
@@ -23,12 +32,17 @@ __all__ = [
     "GeometryOptions",
     "IndexSubspace",
     "KernelDiffusion",
+    "Laplace",
+    "LaplaceApproximation",
+    "TangentEstimator",
     "LocalGeometry",
     "NotFittedError",
     "PosteriorEstimator",
+    "PullbackEstimator",
     "PullbackManifold",
     "__version__",
     "diffuse_on_kernel",
+    "distributions",
     "geometry",
     "likelihoods",
     "methods",

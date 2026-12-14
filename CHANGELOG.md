@@ -10,6 +10,9 @@ deprecation period where possible.
 Early development (0.0.1): the API may still change without a deprecation period until 0.1.0.
 
 ### Added
+- `LaplaceApproximation`: the Laplace approximation with the pullback Fisher metric, a Gaussian centred at the trained
+  parameters, with `log_prob` and a closed-form `entropy`. `TangentEstimator` is the base class for new methods of this
+  kind, and `pullfish.distributions` holds the distributions behind them (`Laplace`).
 - `KernelDiffusion`: diffusion on the kernel of the Jacobian, for any model `apply_fn(params, X)` with a parameter
   pytree, with diffrax SDE solvers (Euler–Heun by default, or Heun, SPaRK, Euler–Maruyama); `differentiable=True`
   for gradients through the chains; `sample` (end points only), `sample_paths` (whole chains, thinned with `save_every`), `predict`,

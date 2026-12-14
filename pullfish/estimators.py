@@ -38,7 +38,8 @@ import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
-from .geometry import PullbackManifold
+from .distributions import AbstractTangentDistribution, Laplace
+from .geometry import LocalGeometry, PullbackManifold
 from .likelihoods import (
     BernoulliLikelihood,
     CategoricalLikelihood,
@@ -81,6 +82,20 @@ class FlatModel(eqx.Module):
     def ravel(self, params) -> jax.Array:
         """params pytree -> (K_full,) flat parameters."""
         return ravel_pytree(params)[0]
+
+    def as_flat(self, params) -> jax.Array:
+        """
+        (K_full,) flat parameters from either a params pytree (raveled) or flat parameters (returned as they are). Told apart
+        by structure; a model whose params are one (K_full,) array matches both, and both give the same result.
+        """
+        leaves, treedef = jax.tree.flatten(params)
+        shapes = tuple(shape for shape, _ in self.leaf_specs)
+        if treedef == self.treedef and tuple(tuple(jnp.shape(leaf)) for leaf in leaves) == shapes:
+            return self.ravel(params)
+        K_full = sum(math.prod(shape) for shape in shapes)
+        if len(leaves) == 1 and jnp.shape(leaves[0]) == (K_full,):
+            return jnp.asarray(leaves[0])
+        raise ValueError(f"expected a params pytree like the one passed to fit, or flat parameters of shape ({K_full},)")
 
     def unravel(self, theta: jax.Array):
         """
@@ -443,8 +458,8 @@ class PosteriorEstimator(eqx.Module):
             return jnp.argmax(self.predict_proba(X, key, num_samples, **kwargs), axis=-1)
         return self.posterior_predictive(X, key, num_samples, **kwargs)[0]
 
-    def log_prob(self, params, *, flat: bool = False) -> jax.Array:
-        """Log-density of the approximate posterior at params (a pytree, or a flat vector with flat=True)."""
+    def log_prob(self, params) -> jax.Array:
+        """Log-density of the approximate posterior at params (a pytree, or a flat vector)."""
         raise NotImplementedError(f"{type(self).__name__} is a sampler without a density; it has no log_prob")
 
     def entropy(self, key: jax.Array | None = None, num_samples: int = 1000, *, chunk_size: int | None = None) -> jax.Array:
@@ -617,3 +632,104 @@ class KernelDiffusion(PullbackEstimator):
     def _paths_jit(self, key, num_chains, flat, save_every):
         paths = self._paths_flat(key, num_chains, save_every=save_every)
         return paths if flat else jax.vmap(jax.vmap(self._model().unravel))(paths)
+
+
+# ---------------------------------------------------------------------------------------------- tangent estimators
+
+
+class TangentEstimator(PullbackEstimator):
+    """
+    An estimator whose posterior is a distribution of tangent vectors v at the trained parameters mu (an AbstractTangentDistribution):
+    displacements of the subspace coordinates, theta = embed(coords_mu + v).
+
+    A new method of this kind needs a subclass of AbstractTangentDistribution and a subclass of this class that builds it in _fit:
+
+        class MyApproximation(TangentEstimator):
+            def _fit(self, params, X, y, key):
+                manifold, theta = self._build_manifold(params, X)
+                return MyTangentDistribution(manifold.get_local_geometry(theta, X))
+
+    Args: see PullbackEstimator.
+
+    Fitted attributes: posterior_ (the tangent distribution), geometry_ (the local geometry at mu on the training inputs, used by
+    every method, so none of them needs X) and manifold_.
+    """
+
+    posterior_: AbstractTangentDistribution | None = eqx.field(default=None, kw_only=True)  # set by fit
+    geometry_: LocalGeometry | None = eqx.field(default=None, kw_only=True)
+
+    @abc.abstractmethod
+    def _fit(self, params, X: jax.Array, y: jax.Array | None, key: jax.Array | None) -> AbstractTangentDistribution:
+        """Build the tangent distribution: the only part a new method implements. Arguments as in fit."""
+
+    def fit(self, params, X: jax.Array, y: jax.Array | None = None, *, key: jax.Array | None = None):
+        """
+        Fit the tangent distribution around the trained parameters: builds it with _fit, then stores it and its geometry.
+        Args:
+            params: trained parameters (e.g. the MAP), a pytree
+            X: (N, ...) training inputs
+            y: (N, ...) training targets; not used by every estimator
+            key: PRNG key; not used by every estimator
+        Returns:
+            the fitted estimator (a new object)
+        """
+        posterior = self._fit(params, X, y, key)
+        geometry = posterior.local_geometry(X)
+        return dataclasses.replace(self, posterior_=posterior, geometry_=geometry)
+
+    @property
+    def is_fitted(self) -> bool:
+        return self.posterior_ is not None
+
+    @property
+    def manifold_(self) -> PullbackManifold:
+        self._check_fitted()
+        return self.posterior_.manifold
+
+    def _model(self) -> FlatModel:
+        return self.manifold_.predict_fn
+
+    def _sample_flat(self, key, num_samples):
+        return self.posterior_.sample_batch(jax.random.split(key, num_samples), geo=self.geometry_)
+
+    def log_prob(self, params) -> jax.Array:
+        """
+        Log-density at params, with respect to the Lebesgue measure on the approximated parameters (the subspace).
+        Args:
+            params: a params pytree, or a flat (K_full,) vector
+        Returns:
+            scalar log-density
+        """
+        self._check_fitted()
+        return self._log_prob_jit(params)
+
+    @eqx.filter_jit
+    def _log_prob_jit(self, params):
+        theta = self._model().as_flat(params)
+        return self.posterior_.log_prob(theta, geo=self.geometry_)
+
+    def entropy(self, key: jax.Array | None = None, num_samples: int = 1000, *, chunk_size: int | None = None) -> jax.Array:
+        """Entropy of the tangent distribution, in closed form; key, num_samples and chunk_size are not used."""
+        self._check_fitted()
+        return self._entropy_jit()
+
+    @eqx.filter_jit
+    def _entropy_jit(self):
+        return self.posterior_._entropy_tangent(self.geometry_)
+
+
+class LaplaceApproximation(TangentEstimator):
+    """
+    The Laplace approximation with the pullback Fisher (generalized Gauss-Newton) metric G at the trained parameters mu:
+    theta = embed(coords_mu + v), v ~ N(0, G^{-1}). G is never formed, and products with it come from Jacobian products and the
+    decomposition of a whitened Jacobian of the model.
+
+    Args: see PullbackEstimator.
+
+    Fitted attributes: posterior_ (a Laplace distribution), geometry_ and manifold_.
+    """
+
+    def _fit(self, params, X, y, key):
+        """The local geometry at the trained parameters; y and key are not used."""
+        manifold, theta = self._build_manifold(params, X)
+        return Laplace(manifold.get_local_geometry(theta, X))
