@@ -45,24 +45,30 @@ The lint and format rules are set in `pyproject.toml` under `[tool.ruff]`; CI ru
 Likelihoods are exponential families in canonical form,
 
 $$
-\log p(y \mid \eta) = \log h(y) + \eta^\top T(y) - A(\eta).
+\log p(y \mid \boldsymbol{\eta}) = \log h(y) + \boldsymbol{\eta}^\top \mathbf{T}(y) - A(\boldsymbol{\eta}).
 $$
 
 Subclass `pullfish.likelihoods.ExponentialFamilyLikelihood` (in `pullfish/likelihoods/base.py`) and implement
 `sufficient_stats`, `log_partition`, `log_base_measure`, `mean_obs` and `var_obs`; override `natural_from_output` to
-map the model's usual output (e.g. logits or a mean) to the natural parameters $\eta$. The Fisher information then
-follows from the log-partition by automatic differentiation; override `fisher` and the Fisher products with closed
-forms where they are cheaper. Add the new likelihood to the cases in `tests/test_likelihood_fisher.py`, which check
-the Fisher against the negative Hessian of the log-likelihood and the covariance of the score.
+map the model's usual output (e.g. logits or a mean) to the natural parameters $\boldsymbol{\eta}$. The Fisher
+information then follows from the log-partition by automatic differentiation; override `fisher` and the Fisher
+products with closed forms where they are cheaper. Add the new likelihood to the cases in
+`tests/test_likelihood_fisher.py`, which check the Fisher against the negative Hessian of the log-likelihood and the
+covariance of the score.
 
-The square-root products (`sqrt_fisher_vp`, `sqrt_fisher_T_vp`) may use any factor $L$ with $LL^\top = F$ per data
-point, not only the symmetric square root: the geometry depends on $L$ only through $LL^\top$, since another factor
-$LQ$ ($Q$ orthogonal) changes the whitened Jacobian $A = L^\top J$ to $Q^\top A$ and leaves
-$A^\top A = J^\top F J$ unchanged. Pick the cheapest stable one, e.g. as the categorical likelihood does with
+The square-root products (`sqrt_fisher_vp`, `sqrt_fisher_T_vp`) may use any factor $\mathbf{L}$ with
+$\mathbf{L}\mathbf{L}^\top = \mathcal{I}$ (the Fisher) per data point, not only the symmetric square root: the geometry
+depends on $\mathbf{L}$ only through $\mathbf{L}\mathbf{L}^\top$, since another factor $\mathbf{L}\mathbf{Q}$
+($\mathbf{Q}$ orthogonal) changes the whitened Jacobian $\mathbf{A} = \mathbf{L}^\top \mathbf{J}$ to
+$\mathbf{Q}^\top \mathbf{A}$ and leaves $\mathbf{A}^\top \mathbf{A} = \mathbf{J}^\top \mathcal{I} \mathbf{J}$ unchanged.
+Pick the cheapest stable one, e.g. as the categorical likelihood does with
 
 $$
-L = \mathrm{diag}(\sqrt{p})\,\bigl(I - \beta \sqrt{p}\sqrt{p}^\top\bigr), \qquad \beta = \frac{1}{1 + \sqrt{p_\text{ref}}}.
+\mathbf{L} = \mathrm{diag}(\sqrt{\mathbf{p}})\,\bigl(\mathbb{I}_P - \beta \sqrt{\mathbf{p}}\sqrt{\mathbf{p}}^\top\bigr), \qquad \beta = \frac{1}{1 + \sqrt{p_\text{ref}}},
 $$
+
+where $\mathbf{p}$ holds the probabilities of the $P$ non-reference classes and $p_\text{ref}$ that of the reference
+class.
 
 Store a likelihood's settings (e.g. `sigma`) as hashable attributes set in `__init__`: likelihoods are static in
 `jax.jit`, and two with the same class and settings compare equal, so they share compiled functions.

@@ -10,124 +10,117 @@
 
 ![tests](https://github.com/albertkjoller/pullback-fisher/actions/workflows/tests.yml/badge.svg)
 
-`pullfish` is a JAX library for the geometry that a likelihood induces on the parameters of a differentiable model.
-It pulls the Fisher information of the likelihood back through the model, giving the pullback Fisher (generalized
-Gauss–Newton) metric on parameter space, and uses this geometry for uncertainty quantification.
+`pullfish` gives you the geometry that a model's predictions induce on the spaces they depend on, such as the model's
+parameters or its internal representations. The current version implements it for the parameters: moving them,
+$\boldsymbol{\theta}$, by a small step $\mathbf{v}$ changes the predictive distributions on the data by
 
-(Almost) everything is matrix-free: the metric is never formed. It is used through Jacobian-vector products and a
-decomposition of the whitened Jacobian (SVD, eigendecomposition, or low-rank Lanczos), so it scales to neural
-networks. It works with any model written as `apply_fn(params, X)` with a pytree of parameters, and everything is
-jittable and vmappable. Gradients through the samplers are opt-in where they cost extra (see each method's options).
+$$\sum_n \mathrm{KL}\bigl(p(y \mid \mathbf{x}_n, \boldsymbol{\theta}) \,\|\, p(y \mid \mathbf{x}_n, \boldsymbol{\theta} + \mathbf{v})\bigr) \approx \tfrac{1}{2}\, \mathbf{v}^\top \mathbf{J}^\top \mathcal{I} \mathbf{J}\, \mathbf{v},$$
+
+with $\mathbf{J}$ the model's Jacobian and $\mathcal{I}$ the Fisher information of the likelihood. This pullback Fisher
+metric (the generalized Gauss–Newton matrix) tells you which directions change the predictions, and which leave them
+unchanged. `pullfish` computes with it, plus a prior term,
+$\mathbf{G} = \mathbf{J}^\top \mathcal{I} \mathbf{J} + \alpha \mathbb{I}_K$ on the $K$ parameters. It provides
+ready-made methods, such as posterior approximations for uncertainty quantification, and the geometry itself as a
+building block: products with $\mathbf{G}$, its inverse and square root, its log-determinant, and projections onto
+the directions that do or do not change the predictions. These are the ingredients of much more, such as
+natural-gradient and Gauss–Newton optimization, sensitivity analysis, pruning and compression, or fine-tuning that
+keeps chosen predictions fixed.
+
+- **Any JAX model:** `apply_fn(params, X)` with a pytree of parameters, and a likelihood for its outputs (binary,
+  categorical or Gaussian).
+- **Scales to neural networks:** matrix-free, so no matrix the size of $\mathbf{J}$ or $\mathbf{G}$ needs to be formed
+  (see [How it works](#how-it-works)).
+- **A familiar interface:** estimators with `fit`, `sample` and `predict`, and everything jittable and vmappable.
 
 ## Installation
 
-`pullfish` is not on PyPI yet; until then, install it from GitHub:
-
     pip install git+https://github.com/albertkjoller/pullback-fisher
 
-or with uv:
-
-    uv add git+https://github.com/albertkjoller/pullback-fisher
-
-Python 3.12 or newer. For a GPU, install the matching JAX build (see the
-[JAX installation guide](https://docs.jax.dev/en/latest/installation.html)).
+or `uv add git+https://github.com/albertkjoller/pullback-fisher`. Requires Python 3.12 or newer; for a GPU, install
+the matching JAX build ([JAX installation guide](https://docs.jax.dev/en/latest/installation.html)).
 
 ## Quickstart
 
-Every method in `pullfish` is an estimator with the same interface: build it from a model, a likelihood and a prior,
-`fit` it around the trained parameters, then draw parameters from it or predict with it.
+Every method is an estimator: build it from a model, a likelihood and a prior, `fit` it at the trained parameters,
+then sample or predict.
 
 ```python
 import pullfish as pf
 
-# any model: apply_fn(params, X) -> logits, with params a pytree, trained to the MAP
-estimator = pf.KernelDiffusion(mlp, "classification", prior_precision=1.0, num_steps=100)  # any estimator, see Methods
-estimator = estimator.fit(params, X_train)  # fit returns the fitted estimator
+# mlp(params, X) -> logits, with params a pytree trained to the MAP; any estimator from Methods works the same way
+estimator = pf.KernelDiffusion(mlp, "classification", prior_precision=1.0, num_steps=100).fit(params, X_train)
 
-draws = estimator.sample(key, num_samples=100)  # a pytree like params, with a leading axis of 100
+draws = estimator.sample(key, num_samples=100)          # a pytree like params, with a leading axis of 100
 probs = estimator.predict_proba(X_test, samples=draws)  # (M, C) predictive class probabilities
-
-# or, when the draws themselves are not needed, let the prediction draw them:
-probs = estimator.predict_proba(X_test, key, num_samples=100)
+probs = estimator.predict_proba(X_test, key, num_samples=100)  # or let the prediction draw them
 ```
 
-The full script, including training, is [`examples/quickstart.py`](examples/quickstart.py) and can be run by `uv run --extra examples examples/quickstart.py`.
-
-### The shared interface
-
-Every estimator has:
-
-- `fit(params, X)`: returns the fitted estimator (a new object; estimators are immutable).
-- `sample(key, num_samples)`: parameter draws, as a pytree like `params` with a leading axis.
-- `posterior_predictive(X, samples=draws)`: predictive mean and variance, averaged over the draws, for every
-  likelihood. `predict` gives the most likely class (classification) or the predictive mean (regression), and
-  `predict_proba` the class probabilities (classification only). Pass draws from `sample` to reuse them across
-  inputs, or a `key` and `num_samples` to draw them through `sample` on the fly. Both give the same result for the
-  same key.
-
-and takes the same options: `apply_fn`, `likelihood` and `prior_precision` (positional), then, by keyword,
-`subspace` (approximate only some of the parameters), `decomposition` and `rank` (how the whitened Jacobian is
-decomposed), `link` and `geometry_options`. Each method adds its own options after these, also by keyword.
-
-**Draws as pytrees or flat vectors.** `sample` returns draws shaped like `params`, with a leading axis of
-`num_samples` on every array; `sample(..., flat=True)` returns one `(num_samples, K)` matrix instead. To convert
-between the two, use JAX's `ravel_pytree`, which orders the parameters the same way:
-
-```python
-from jax.flatten_util import ravel_pytree
-
-flat, unravel = ravel_pytree(params)                        # pytree -> (K,) vector, and the way back
-draws_tree = jax.vmap(unravel)(draws_flat)                  # (num_samples, K) -> pytree of draws
-draws_flat = jax.vmap(lambda p: ravel_pytree(p)[0])(draws)  # pytree of draws -> (num_samples, K)
-```
-
-The predictions accept draws in either form (using the argument `samples=`).
-
-Likelihoods: `"binary"` (one logit), `"classification"` (C logits), `"regression"` (the mean),
-`"heteroscedastic_regression"` (the mean and a raw noise level), or a likelihood object such as
-`pf.GaussianLikelihoodKnownVariance(sigma=0.1)`. Logits are raw scores: the model must not apply a final sigmoid or
-softmax, since probabilities would be taken as logits without an error. `pullfish` supports exponential-family likelihoods only: the
-geometry is computed in their natural parameters, where the Fisher information has a closed form and the pullback
-Fisher equals the generalized Gauss–Newton matrix. To add one, subclass
-`pullfish.likelihoods.ExponentialFamilyLikelihood` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
-
-Each call is compiled on first use, once per `num_samples` (and input shape). To use many different `num_samples`, or
-to bound memory for large models, pass `chunk_size`: draws and predictions then run in calls of that fixed size,
-compiled once. With a `key` and a `chunk_size`, the predictions draw one chunk at a time, so all draws are never held
-in memory at once.
+The full script, with training, is [`examples/quickstart.py`](examples/quickstart.py):
+`uv run --extra examples examples/quickstart.py`.
 
 ## Methods
 
-| Estimator | Method | Adds to the shared interface |
+| Estimator | Method | Adds |
 |---|---|---|
-| `KernelDiffusion` | Diffusion on the kernel of the Jacobian (Roy et al., 2024) | `sample_paths` for whole chains (`save_every=k` keeps every k-th step); `step_size`, `num_steps`, `solver` (default `"euler_heun"`, a Stratonovich solver from diffrax), `differentiable=True` to backpropagate through the chains; `decomposition="auto"` is `"eigh"`, the fastest |
+| `LaplaceApproximation` | The Laplace approximation with the pullback Fisher metric | `log_prob`, `entropy` |
+| `KernelDiffusion` | Diffusion on the kernel of the Jacobian (Roy et al., 2024) | `sample_paths`; options `step_size`, `num_steps`, `solver`, `differentiable` |
 
-**Kernel diffusion.** Each step moves along the kernel of the Jacobian, so it keeps the predictions on the training
-data to first order. The steps are not projected back onto the set of parameters with the trained predictions, so
-long chains with large steps drift slowly off it.
+All estimators share `fit`, `sample`, `predict`, `predict_proba` and `posterior_predictive`, and the options
+`apply_fn`, `likelihood`, `prior_precision`, then by keyword `subspace`, `decomposition`, `rank`, `link` and
+`geometry_options`. The docstrings describe each option.
 
-**Lower-level API.** The estimators are built from parts that you can also use directly, for example to develop a
-new method. `PullbackManifold` combines a model, a likelihood and a prior; its `get_local_geometry(theta, X)` returns
-a `LocalGeometry` with matrix-free products with the Jacobian and the metric at the parameters `theta`. The function
-behind `KernelDiffusion` is `diffuse_on_kernel`. These work on flat parameter vectors rather than pytrees.
+## Good to know
+
+- **Likelihoods:** `"binary"`, `"classification"`, `"regression"`, `"heteroscedastic_regression"`, or an object such
+  as `pf.GaussianLikelihoodKnownVariance(sigma=0.1)`. The model should output raw logits: no final sigmoid or softmax.
+- **Pytrees or flat vectors:** draws come shaped like `params`, and `sample(..., flat=True)` gives a `(num_samples, K)`
+  matrix in the order of `jax.flatten_util.ravel_pytree`. Computing `log_prob` and the predictions accept either form.
+- **Part of the parameters:** `subspace=` approximates only some parameters (e.g. the last layer) and keeps the rest
+  fixed.
+- **Compilation and memory:** calls compile once per `num_samples`. Pass `chunk_size` to draw and predict in chunks of
+  a fixed size: compiled once, and all draws are never held in memory at once.
+
+## How it works
+
+The methods use $\mathbf{G}$ only through a few quantities: the products $\mathbf{G}\mathbf{v}$ and
+$\mathbf{G}^{-1}\mathbf{v}$, $\mathbf{G}^{-1/2}\mathbf{v}$ (to sample), $\log\lvert \mathbf{G} \rvert$ (for densities),
+and projections onto the parameter directions that do or do not change the predictions. These come from
+Jacobian-vector and vector-Jacobian products, which automatic differentiation computes without forming $\mathbf{J}$,
+and from a decomposition of the whitened Jacobian, chosen with `decomposition=`: `"svd"` and `"eigh"` form a matrix of
+the size of the Jacobian or of the smaller Gram matrix, while the low-rank `"lanczos"` (with `rank=`) forms no matrix
+the size of $\mathbf{J}$ or $\mathbf{G}$, so it scales to large neural networks.
+
+## Building on pullfish
+
+The geometry is available directly, on flat parameter vectors. `PullbackManifold` combines a model, a likelihood and a
+prior; its `get_local_geometry(theta, X)` gives the matrix-free operations at `theta`:
+
+```python
+from pullfish.linalg import project_to_kernel
+
+geo = pf.PullbackManifold(predict_fn, pf.CategoricalLikelihood(3), prior_precision=1.0).get_local_geometry(theta, X)
+
+geo.metric_v(v)                     # G v
+geo.metric_power_v(v, power=-1.0)   # G^{-1} v, e.g. a natural-gradient step
+geo.log_det_metric()                # log|G|
+geo.J_pinv_v(r)                     # the Gauss–Newton step that changes the predictions by r
+project_to_kernel(geo, v)           # the part of v that leaves the predictions unchanged
+```
+
+Here `predict_fn(theta, X)` returns the likelihood's natural parameters (e.g. logits). A new method that places a
+distribution at the trained parameters should subclass `TangentEstimator`, and a new likelihood should subclass `ExponentialFamilyLikelihood`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Examples
 
-- [`examples/quickstart.py`](examples/quickstart.py): train an MLP classifier, fit an estimator and predict.
-- One folder per method, e.g. [`examples/kernel_diffusion/`](examples/kernel_diffusion/): from a 2D toy problem to an
-  MLP classifier.
-
-The examples need the `examples` extra: `uv sync --extra examples`.
+[`examples/quickstart.py`](examples/quickstart.py), and one folder per method:
+[`examples/laplace/`](examples/laplace/) and [`examples/kernel_diffusion/`](examples/kernel_diffusion/). They need the
+`examples` extra: `uv sync --extra examples`.
 
 ## Citing
 
-The methods in `pullfish` implement published work. If you use one, cite the paper it comes from: each method's
-folder in [`examples/`](examples/) names its paper, with a BibTeX entry, as does the estimator's docstring.
+The methods implement published work. If you use one, cite its paper: each method's folder in
+[`examples/`](examples/) gives the BibTeX entry.
 
-## Contributing
+## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
-## License
-
-MIT, see [LICENCE.txt](LICENCE.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute. Changes are listed in [CHANGELOG.md](CHANGELOG.md). MIT licensed, see [LICENCE.txt](LICENCE.txt).
