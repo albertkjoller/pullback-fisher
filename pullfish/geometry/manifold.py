@@ -353,7 +353,25 @@ class LocalGeometry(eqx.Module):
 
         With decomposition="lanczos" only the top `rank` eigenpairs are stored, so every power (+1 too) uses the
         rank-r metric G_r = alpha I + V_r Lambda_r V_r^T. metric_v instead always applies the exact G.
+
+        Gradients: for power=-1 with "svd" and "eigh", x = G^{-1} v is differentiated as the solution of G x = v, not through
+        the decomposition: eigenvectors have no well-defined gradient where eigenvalues (nearly) coincide, as in the kernel of J,
+        and differentiating them gives NaN or wrong values. Differentiating G x = v gives G dx + dG x = dv, so
+
+            dx = G^{-1} (dv - dG x),
+
+        where dG x is the change of metric_v(x) with x held fixed (model JVPs and VJPs). In reverse mode, with w = G^{-1} x_bar
+        for the incoming gradient x_bar, the gradient with respect to v is w and that with respect to the inputs of G (alpha, e.g.)
+        is -w^T dG x. jax.lax.custom_linear_solve computes this, using the spectral solve for both G^{-1} products and never
+        differentiating it. The other powers, and "lanczos", are still differentiated through the decomposition.
         """
+        if power == -1.0 and self.manifold.decomposition != "lanczos":
+            solve = lambda _, b: self._spectral_power_v(b, -1.0)  # never differentiated by custom_linear_solve
+            return jax.lax.custom_linear_solve(self.metric_v, v, solve, symmetric=True)
+        return self._spectral_power_v(v, power)
+
+    def _spectral_power_v(self, v, power: float):
+        """G^power v from the stored spectrum; see metric_power_v."""
         alpha, lam = self.manifold.prior_precision, self.eigvals
 
         if self.K > self.O:  # from the Gram eigenvectors U: G^power = alpha^power I + A^T U diag(gain) U^T A

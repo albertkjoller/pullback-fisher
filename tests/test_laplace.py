@@ -142,3 +142,26 @@ def test_quadratic_form_is_the_metric(n):
     la = pf.LaplaceApproximation(mlp, "classification", 0.5).fit(params, X)
     v = la.sample(KEY, 1, flat=True)[0] - la.geometry_.mu
     assert jnp.allclose(la.posterior_._quadratic_form(v), v @ la.geometry_.metric_v(v))
+
+
+@pytest.mark.parametrize("decomposition", ["svd", "eigh"])
+def test_log_prob_gradients_match_finite_differences(decomposition):
+    # make_problem(3) has a rank-deficient whitened Jacobian (O = 40, K = 39), where gradients through the eigenvectors are
+    # NaN (svd) or wrong (eigh); metric_power_v and the quadratic form avoid them
+    params, X = make_problem(3)
+    theta, unravel = ravel_pytree(params)
+    likelihood = pf.CategoricalLikelihood(3)
+    predict_fn = lambda t, X: likelihood.natural_from_output(mlp(unravel(t), X))
+
+    def log_prob(mu, alpha, point):
+        manifold = pf.PullbackManifold(predict_fn, likelihood, alpha, decomposition=decomposition)
+        return pf.Laplace(manifold.get_local_geometry(mu, X)).log_prob(point)
+
+    point = theta + 0.05 * jax.random.normal(KEY, theta.shape)
+    direction = jax.random.normal(jax.random.PRNGKey(1), theta.shape)
+    h = 1e-6
+    grad_mu, grad_alpha = jax.grad(log_prob, argnums=(0, 1))(theta, 0.5, point)
+    fd_mu = (log_prob(theta + h * direction, 0.5, point) - log_prob(theta - h * direction, 0.5, point)) / (2 * h)
+    fd_alpha = (log_prob(theta, 0.5 + h, point) - log_prob(theta, 0.5 - h, point)) / (2 * h)
+    assert jnp.isclose(grad_mu @ direction, fd_mu, rtol=1e-5)
+    assert jnp.isclose(grad_alpha, fd_alpha, rtol=1e-5)
