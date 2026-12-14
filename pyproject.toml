@@ -24,12 +24,12 @@ classifiers = [
 
 # Lower bounds are the oldest versions the tests pass with (CI checks them in the "lowest" job)
 dependencies = [
-    "jax>=0.4.38",
+    "jax>=0.5.0",
     "numpy>=1.26",
     "equinox>=0.11.10",
     "diffrax>=0.6.2",
     "lineax>=0.0.7",
-    "matfree>=0.3.1",
+    "matfree>=0.5.1",
 ]
 
 [project.urls]
