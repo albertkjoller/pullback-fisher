@@ -18,9 +18,9 @@ import time
 
 import jax
 import optax
-from examples.common import blobs, init, mlp, model_args, parser, train
 from jax.flatten_util import ravel_pytree
 
+from examples.common import init_mlp, make_blobs, mlp, model_args, parser, train
 from pullfish.geometry import PullbackManifold
 from pullfish.likelihoods import BernoulliLikelihood
 from pullfish.methods.diffusion import SOLVERS, diffuse_on_kernel
@@ -68,9 +68,9 @@ def main():
     # Same setup as binary.py: blobs data, MLP, Bernoulli likelihood, MAP point
     # The geometry works on flat parameter vectors, so the model is wrapped to take one
     k_data, k_model, k_walk = jax.random.split(jax.random.PRNGKey(args.seed), 3)
-    X, y = blobs(k_data, args.n_data)
+    X, y = make_blobs(k_data, args.n_data)
     nll = lambda logits, y: optax.sigmoid_binary_cross_entropy(logits, y).sum()
-    params, _ = train(init(k_model, [2, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
+    params, _ = train(init_mlp(k_model, [2, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
     theta_map, unravel = ravel_pytree(params)
     predict_fn = lambda theta, X: mlp(unravel(theta), X)
     manifolds = {

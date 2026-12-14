@@ -30,7 +30,7 @@ def mlp(params, X):
     return X @ W + b
 
 
-def init(key, sizes):
+def init_mlp(key, sizes):
     keys = jax.random.split(key, len(sizes) - 1)
     return [(jax.random.normal(k, (m, n)) / jnp.sqrt(m), jnp.zeros(n)) for k, m, n in zip(keys, sizes[:-1], sizes[1:])]
 
@@ -63,7 +63,7 @@ def num_params(params):
 ### DATA ###
 
 
-def blobs(key, n):
+def make_blobs(key, n):
     """Two Gaussian blobs at (1, 1) and (-1, -1), centred; labels (n, 1)."""
     k_pos, k_neg = jax.random.split(key)
     cov = 0.1 * jnp.eye(2)

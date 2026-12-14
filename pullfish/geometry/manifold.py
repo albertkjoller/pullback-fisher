@@ -378,17 +378,13 @@ class LocalGeometry(eqx.Module):
     @jax.jit
     def log_det_metric(self):
         """
-        log|G| at mu: from the eigenvalues when K > O, otherwise from the dense K x K metric.
+        log|G| = (K - r) log alpha + sum_i log(alpha + lambda_i) at mu, from the r stored eigenvalues: G has eigenvalue alpha + lambda_i
+        along each stored eigenvector and alpha in the other K - r directions. r = K when O >= K, so the first term vanishes.
 
-        For decomposition="lanczos" it is log|G_r| = (K - r) log alpha + sum_i log(alpha + lambda_i) of the low-rank
-        metric G_r, in either case; exact for G_r, so densities using it stay normalized.
+        For decomposition="lanczos" it is log|G_r| of the low-rank metric G_r, exact for G_r, so densities using it stay normalized.
         """
-        alpha, K = self.manifold.prior_precision, self.K
-        if K > self.O or self.manifold.decomposition == "lanczos":
-            r = self.eigvals.shape[0]
-            return (K - r) * jnp.log(alpha) + jnp.sum(jnp.log(alpha + self.eigvals))
-        G = jax.vmap(self.metric_v)(jnp.eye(K, dtype=self.coords_mu.dtype))
-        return jnp.linalg.slogdet(G)[1]
+        alpha, K, r = self.manifold.prior_precision, self.K, self.eigvals.shape[0]
+        return (K - r) * jnp.log(alpha) + jnp.sum(jnp.log(alpha + self.eigvals))
 
     # ------------------------------------------------------------------ from the spectrum
 
