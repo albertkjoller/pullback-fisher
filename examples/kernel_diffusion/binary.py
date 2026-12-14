@@ -10,11 +10,11 @@ the pullback Fisher at the draws, and the posterior predictive.
 import jax
 import jax.numpy as jnp
 import optax
-from examples.common import blobs, init, mlp, model_args, num_params, parser, save_figure, train
-from examples.kernel_diffusion.cli import diffusion_args
 from jax.flatten_util import ravel_pytree
 
 import pullfish as pf
+from examples.common import init_mlp, make_blobs, mlp, model_args, num_params, parser, save_figure, train
+from examples.kernel_diffusion.cli import diffusion_args
 from pullfish.subspace import IndexSubspace
 
 
@@ -114,13 +114,13 @@ def main():
     args = p.parse_args()
 
     key_data, key_init, key_subspace, key_pred = jax.random.split(jax.random.PRNGKey(args.seed), 4)
-    X, y = blobs(key_data, args.n_data)
+    X, y = make_blobs(key_data, args.n_data)
     if args.random_labels:
         y = jax.random.permutation(key_data, y, axis=0)
 
     # Train the MLP: one logit per point, the binary cross-entropy plus the prior
     nll = lambda logits, y: optax.sigmoid_binary_cross_entropy(logits, y).sum()
-    params, losses = train(init(key_init, [2, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
+    params, losses = train(init_mlp(key_init, [2, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
     K = num_params(params)
     print(f"MAP: {K} parameters, {args.n_data} points, loss {losses[0]:.2f} -> {losses[-1]:.2f}")
 

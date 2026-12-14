@@ -8,10 +8,10 @@ around the trained parameters, then plot the posterior predictive.
 
 import jax
 import jax.numpy as jnp
-from examples.common import init, mlp, model_args, num_params, parser, save_figure, sinusoid_with_gap, train
-from examples.kernel_diffusion.cli import diffusion_args
 
 import pullfish as pf
+from examples.common import init_mlp, mlp, model_args, num_params, parser, save_figure, sinusoid_with_gap, train
+from examples.kernel_diffusion.cli import diffusion_args
 
 
 def plot(estimator, params, draws, X, y):
@@ -49,7 +49,7 @@ def main():
 
     # Train the MLP: the Gaussian negative log-likelihood with the known noise level, plus the prior
     nll = lambda f, y: 0.5 * jnp.sum((f - y) ** 2) / args.noise_std**2
-    params, losses = train(init(key_init, [1, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
+    params, losses = train(init_mlp(key_init, [1, *args.hidden_sizes, 1]), X, y, nll, args.prior_precision, args.training_steps, args.lr)
     print(f"MAP: {num_params(params)} parameters, {args.n_data} points, loss {losses[0]:.2f} -> {losses[-1]:.2f}")
 
     # The estimator: the likelihood is a Gaussian with the known noise level. "regression" alone means unit noise.

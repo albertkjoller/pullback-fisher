@@ -21,7 +21,7 @@ def mlp(params, X):
     return X @ W + b
 
 
-def init(key, sizes):
+def init_mlp(key, sizes):
     keys = jax.random.split(key, len(sizes) - 1)
     return [(jax.random.normal(k, (m, n)) / jnp.sqrt(m), jnp.zeros(n)) for k, m, n in zip(keys, sizes[:-1], sizes[1:])]
 
@@ -100,7 +100,7 @@ def main():
     X_test = jnp.array([[0.0, 0.5], [6.0, -6.0]])  # between the classes, far from the data
 
     # Train a small MLP classifier with one hidden layer of 16 units, outputting logits
-    params = train(init(key_init, [2, 16, 3]), X, y, prior_precision=1e-2)
+    params = train(init_mlp(key_init, [2, 16, 3]), X, y, prior_precision=1e-2)
     print(f"Number of parameters: {sum(p.size for p in jax.tree.leaves(params))}")
 
     # Build the estimator which requires a model, a likelihood and a prior, plus the method's own options.
