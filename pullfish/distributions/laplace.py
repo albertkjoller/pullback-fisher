@@ -49,11 +49,11 @@ class Laplace(AbstractTangentDistribution):
 
     def _quadratic_form(self, v: jax.Array) -> jax.Array:
         """
-        v^T G v. With more parameters than outputs (K > O) and the full spectrum, G = A^T A + alpha I exactly, so
-        v^T G v = alpha |v|^2 + |A v|^2 takes one product with A instead of one with G (a JVP and a VJP).
+        v^T G v. With the full spectrum ("svd", "eigh"), G = A^T A + alpha I exactly, so v^T G v = alpha |v|^2 + |A v|^2:
+        one product with A (a JVP). With "lanczos" it is v^T G_r v.
         """
         geo = self.geo
-        if geo.K > geo.O and geo.manifold.decomposition != "lanczos":
+        if geo.manifold.decomposition != "lanczos":
             return geo.manifold.prior_precision * v @ v + jnp.sum(geo.Av(v) ** 2)
         return v @ geo.metric_power_v(v, power=1.0)
 
