@@ -10,6 +10,11 @@ deprecation period where possible.
 Early development (0.0.1): the API may still change without a deprecation period until 0.1.0.
 
 ### Added
+- `Wrapped`: pushes the tangent distribution of a `TangentEstimator` onto the manifold with an approximate exponential
+  map. `Wrapped(LaplaceApproximation(...))` is the wrapped Laplace approximation of Hartmann et al. Draws whose
+  exponential map did not converge are flagged (`sample(..., return_diagnostics=True)`). `WrappedDistribution` and the
+  maps behind it are in `pullfish.distributions` and `pullfish.geometry` (`approx_expmap`, `approx_logmap`,
+  `GaussNewtonSettings` and the log-determinants of the log map). Requires `jax>=0.5.0` and `matfree>=0.5.1`.
 - `LaplaceApproximation`: the Laplace approximation with the pullback Fisher metric, a Gaussian centred at the trained
   parameters, with `log_prob` and a closed-form `entropy`. `TangentEstimator` is the base class for new methods of this
   kind, and `pullfish.distributions` holds the distributions behind them (`Laplace`).

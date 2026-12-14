@@ -1,9 +1,9 @@
 """
-The Laplace approximation for logistic regression on the blobs data, against the exact posterior.
+The Laplace and the wrapped Laplace approximation for logistic regression on the blobs data, against the exact posterior.
 
 The model eta = x @ w + b has three parameters theta = (w1, w2, b). The MAP is fitted over all three; the bias is then frozen with an
 IndexSubspace, leaving a 2D posterior over (w1, w2) that can be computed exactly on a grid. The figure shows, for the exact posterior and
-the approximation, the predictive with sampled decision boundaries (top) and the density with the regions holding 99%, 90% and 50% of its
+both approximations, the predictive with sampled decision boundaries (top) and the density with the regions holding 99%, 90% and 50% of its
 mass (bottom).
 
     uv run --extra examples python -m examples.laplace.logistic
@@ -70,8 +70,9 @@ class GridPosterior(eqx.Module):
         w = jnp.array([self.w1[i1], self.w2[i2]]) + jitter
         return jnp.concatenate([w, self.bias])  # return the draw as a flat parameter vector (w1, w2, b)
 
-    def sample(self, key, num_samples, *, flat=True):
-        return jax.vmap(self._draw)(jax.random.split(key, num_samples))
+    def sample(self, key, num_samples, *, flat=True, return_diagnostics=False):
+        draws = jax.vmap(self._draw)(jax.random.split(key, num_samples))
+        return (draws, None) if return_diagnostics else draws  # exact draws: no diagnostics
 
     def log_prob(self, theta):
         # index of the nearest node along each axis: the cell is centred on its node, as in _draw
@@ -102,15 +103,17 @@ def main():
     theta_map, losses = fit_map(X, y, likelihood, args.prior_precision, args.training_steps, args.lr)
     print(f"MAP theta = (w1, w2, b) = {theta_map}, loss {float(losses[0]):.2f} -> {float(losses[-1]):.2f}")
 
-    # The Laplace approximation over (w1, w2), with the bias frozen at its MAP value
-    la = pf.LaplaceApproximation(
+    # The Laplace and the wrapped Laplace approximation over (w1, w2), with the bias frozen at its MAP value
+    laplace = pf.LaplaceApproximation(
         linear_model,
         "binary",
         args.prior_precision,
         subspace=IndexSubspace(jnp.array([0, 1])),  # freeze the bias (index 2) at its MAP value
         decomposition=args.decomposition,
         rank=args.rank,
-    ).fit(theta_map, X)
+    )
+    la = laplace.fit(theta_map, X)
+    wrapped_la = pf.Wrapped(laplace).fit(theta_map, X)
 
     def log_joint(w):  # defines the log-joint over (w1, w2) with the bias frozen at its MAP value
         theta = jnp.concatenate([w, theta_map[2:]])
@@ -142,17 +145,23 @@ def main():
 
     import matplotlib.pyplot as plt
 
-    methods = {"Exact posterior": exact, "Laplace": la}
+    methods = {"Exact posterior": exact, "Laplace": la, "Wrapped Laplace": wrapped_la}
     fig, axes = plt.subplots(2, len(methods), figsize=(5.5 * len(methods), 10), squeeze=False, sharex="row", sharey="row")
     for col, (name, method) in enumerate(methods.items()):
         ax_fit, ax_density = axes[0, col], axes[1, col]
-        draws = method.sample(k_sample, args.samples, flat=True)
+        draws, diagnostics = method.sample(k_sample, args.samples, flat=True, return_diagnostics=True)
+        # draws whose exponential map did not converge (wrapped only); kept, but drawn in red
+        failed = jnp.zeros(draws.shape[0], dtype=bool) if diagnostics is None else diagnostics["failed"]
+        if diagnostics is not None:
+            print(f"{name}: {float(failed.mean()):.2%} of the draws failed")
 
         # Top: the predictive probability, sampled decision boundaries w1 x1 + w2 x2 + b = 0, and the data
         mean, _ = method.posterior_predictive(X_grid, k_sample, args.samples)
         cf_fit = ax_fit.contourf(G1, G2, mean.reshape(G1.shape), levels=jnp.linspace(0, 1, 21), cmap="RdBu_r", alpha=0.8)
-        for theta in draws[:20]:
+        for theta in draws[~failed][:20]:
             ax_fit.plot(x1, boundary(theta), color="k", alpha=0.2, lw=0.8)
+        for theta in draws[failed][:20]:
+            ax_fit.plot(x1, boundary(theta), color="tab:red", alpha=0.8, lw=1.0)
         ax_fit.scatter(X[:, 0], X[:, 1], c=y[:, 0], cmap="RdBu_r", edgecolors="k", s=25)
         ax_fit.set(xlim=(x1[0], x1[-1]), ylim=(x2[0], x2[-1]), xlabel="$x_1$", ylabel="$x_2$" if col == 0 else None, title=name)
         ax_fit.set_aspect("equal")

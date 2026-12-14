@@ -38,8 +38,9 @@ import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
-from .distributions import AbstractTangentDistribution, Laplace
-from .geometry import LocalGeometry, PullbackManifold
+from .distributions import AbstractTangentDistribution, Laplace, WrappedDistribution
+from .geometry import GaussNewtonSettings, LocalGeometry, PullbackManifold, log_det_dlogmap
+from .geometry.maps import DEFAULT_GN_SETTINGS
 from .likelihoods import (
     BernoulliLikelihood,
     CategoricalLikelihood,
@@ -642,7 +643,10 @@ class TangentEstimator(PullbackEstimator):
     An estimator whose posterior is a distribution of tangent vectors v at the trained parameters mu (an AbstractTangentDistribution):
     displacements of the subspace coordinates, theta = embed(coords_mu + v).
 
-    A new method of this kind needs a subclass of AbstractTangentDistribution and a subclass of this class that builds it in _fit:
+    Wrapped pushes the same distribution onto the manifold with the approximate exponential map instead.
+
+    A new method of this kind needs a subclass of AbstractTangentDistribution and a subclass of this class that builds it in _fit;
+    Wrapped then works for it unchanged:
 
         class MyApproximation(TangentEstimator):
             def _fit(self, params, X, y, key):
@@ -722,7 +726,7 @@ class LaplaceApproximation(TangentEstimator):
     """
     The Laplace approximation with the pullback Fisher (generalized Gauss-Newton) metric G at the trained parameters mu:
     theta = embed(coords_mu + v), v ~ N(0, G^{-1}). G is never formed, and products with it come from Jacobian products and the
-    decomposition of a whitened Jacobian of the model.
+    decomposition of a whitened Jacobian of the model. Wrapped(LaplaceApproximation(...)) is the wrapped Laplace approximation.
 
     Args: see PullbackEstimator.
 
@@ -733,3 +737,107 @@ class LaplaceApproximation(TangentEstimator):
         """The local geometry at the trained parameters; y and key are not used."""
         manifold, theta = self._build_manifold(params, X)
         return Laplace(manifold.get_local_geometry(theta, X))
+
+
+class Wrapped(PosteriorEstimator):
+    """
+    Wraps the tangent distribution of a TangentEstimator onto the manifold: theta = approx_expmap_mu(v), with v drawn from the
+    estimator's tangent distribution. Wrapped(LaplaceApproximation(...)) is the wrapped Laplace approximation of Hartmann et al.,
+    "Beyond Laplace: Closed-form wrapped Gaussian posterior approximations on statistical manifolds" (arXiv:2607.01909).
+
+        wla = Wrapped(LaplaceApproximation(apply_fn, "classification", prior_precision=1.0)).fit(params, X)
+
+    For nonlinear models such as neural networks, the approximate log map is only invertible near the trained parameters, and the
+    exponential map can fail for draws far from them, more often with a weak prior. Failed draws are flagged: see
+    sample(..., return_diagnostics=True).
+
+    Args:
+        estimator: the TangentEstimator to wrap (fitted or not; fit fits it)
+        solver_settings: settings of the Gauss-Newton solve in the approximate exponential map, see GaussNewtonSettings
+
+    Fitted attributes: estimator_ (the fitted inner estimator), posterior_ (a WrappedDistribution of its tangent distribution),
+    geometry_ and manifold_ (those of estimator_).
+    """
+
+    estimator: TangentEstimator
+    solver_settings: GaussNewtonSettings = eqx.field(static=True, default=DEFAULT_GN_SETTINGS)
+    estimator_: TangentEstimator | None = eqx.field(default=None, kw_only=True)  # set by fit
+    posterior_: WrappedDistribution | None = eqx.field(default=None, kw_only=True)
+
+    def __check_init__(self):
+        if not isinstance(self.estimator, TangentEstimator):
+            raise TypeError(
+                f"Wrapped needs an estimator whose posterior is a tangent distribution (a TangentEstimator, e.g. "
+                f"LaplaceApproximation); {type(self.estimator).__name__} is not one"
+            )
+
+    def fit(self, params, X: jax.Array, y: jax.Array | None = None, *, key: jax.Array | None = None):
+        """
+        Fit the inner estimator and wrap its tangent distribution. Arguments as in TangentEstimator.fit.
+        Returns:
+            the fitted Wrapped estimator (a new object)
+        """
+        fitted = self.estimator.fit(params, X, y, key=key)
+        posterior = WrappedDistribution(fitted.posterior_, self.solver_settings)
+        return dataclasses.replace(self, estimator_=fitted, posterior_=posterior)
+
+    @property
+    def is_fitted(self) -> bool:
+        return self.posterior_ is not None
+
+    @property
+    def manifold_(self) -> PullbackManifold:
+        self._check_fitted()
+        return self.estimator_.manifold_
+
+    @property
+    def geometry_(self) -> LocalGeometry:
+        self._check_fitted()
+        return self.estimator_.geometry_
+
+    def _model(self) -> FlatModel:
+        return self.manifold_.predict_fn
+
+    def _sample_flat(self, key, num_samples):
+        """Draws and the exponential map's diagnostics ("residual", "failed"), see approx_expmap."""
+        return self.posterior_.sample_batch(jax.random.split(key, num_samples), geo=self.geometry_)
+
+    def log_prob(self, params) -> jax.Array:
+        """
+        Log-density at params, with respect to the Lebesgue measure on the approximated parameters: the tangent log-density at
+        approx_logmap(theta) plus log|det d approx_logmap / d coords|.
+        Args:
+            params: a params pytree, or a flat (K_full,) vector
+        Returns:
+            scalar log-density
+        """
+        self._check_fitted()
+        return self._log_prob_jit(params)
+
+    @eqx.filter_jit
+    def _log_prob_jit(self, params):
+        theta = self._model().as_flat(params)
+        return self.posterior_.log_prob(theta, geo=self.geometry_)
+
+    def entropy(self, key: jax.Array | None = None, num_samples: int = 1000, *, chunk_size: int | None = None) -> jax.Array:
+        """
+        Entropy estimated from num_samples draws, H = H[tangent distribution] - E[log|det d logmap / d coords|], drawn in calls of
+        chunk_size (see draw_chunks).
+        """
+        self._check_fitted()
+        if key is None:
+            raise ValueError("the entropy of a wrapped distribution is estimated from draws; pass a key")
+        size, keys, kept = draw_chunks(key, num_samples, chunk_size)
+        log_det_sum = sum(self._log_det_sum_jit(k, size, jnp.asarray(n)) for k, n in zip(keys, kept, strict=True))
+        return self._tangent_entropy_jit() - log_det_sum / num_samples
+
+    @eqx.filter_jit
+    def _tangent_entropy_jit(self):
+        return self.posterior_.base._entropy_tangent(self.geometry_)
+
+    @eqx.filter_jit
+    def _log_det_sum_jit(self, key, num_samples, num_kept):
+        """Sum of log|det d logmap / d coords| over the first num_kept of num_samples draws."""
+        thetas, _ = self._sample_flat(key, num_samples)
+        log_dets = jax.vmap(lambda theta: log_det_dlogmap(self.geometry_, theta))(thetas)
+        return jnp.sum(jnp.where(jnp.arange(num_samples) < num_kept, log_dets, 0.0))

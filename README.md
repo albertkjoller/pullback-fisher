@@ -16,9 +16,9 @@ $\boldsymbol{\theta}$, by a small step $\mathbf{v}$ changes the predictive distr
 
 $$\sum_n \mathrm{KL}\bigl(p(y \mid \mathbf{x}_n, \boldsymbol{\theta}) \,\|\, p(y \mid \mathbf{x}_n, \boldsymbol{\theta} + \mathbf{v})\bigr) \approx \tfrac{1}{2}\, \mathbf{v}^\top \mathbf{J}^\top \mathcal{I} \mathbf{J}\, \mathbf{v},$$
 
-with $\mathbf{J}$ the model's Jacobian and $\mathcal{I}$ the Fisher information of the likelihood. This pullback Fisher
-metric (the generalized Gauss–Newton matrix) tells you which directions change the predictions, and which leave them
-unchanged. `pullfish` computes with it, plus a prior term,
+with $\mathbf{J}$ the model's Jacobian and $\mathcal{I}$ the Fisher information matrix on the output space of the
+parametric model. This pullback Fisher metric (the generalized Gauss–Newton matrix) tells you which directions change the
+predictions, and which leave them unchanged. `pullfish` computes with it, plus a prior term,
 $\mathbf{G} = \mathbf{J}^\top \mathcal{I} \mathbf{J} + \alpha \mathbb{I}_K$ on the $K$ parameters. It provides
 ready-made methods, such as posterior approximations for uncertainty quantification, and the geometry itself as a
 building block: products with $\mathbf{G}$, its inverse and square root, its log-determinant, and projections onto
@@ -64,10 +64,11 @@ The full script, with training, is [`examples/quickstart.py`](examples/quickstar
 |---|---|---|
 | `LaplaceApproximation` | The Laplace approximation with the pullback Fisher metric | `log_prob`, `entropy` |
 | `KernelDiffusion` | Diffusion on the kernel of the Jacobian (Roy et al., 2024) | `sample_paths`; options `step_size`, `num_steps`, `solver`, `differentiable` |
+| `Wrapped` | Wraps a tangent estimator onto the manifold with an approximate exponential map; `Wrapped(LaplaceApproximation(...))` is the wrapped Laplace approximation (Hartmann et al., 2026) | `log_prob`, `entropy` (estimated from draws); option `solver_settings` |
 
 All estimators share `fit`, `sample`, `predict`, `predict_proba` and `posterior_predictive`, and the options
 `apply_fn`, `likelihood`, `prior_precision`, then by keyword `subspace`, `decomposition`, `rank`, `link` and
-`geometry_options`. The docstrings describe each option.
+`geometry_options`, except `Wrapped`, which takes another estimator. The docstrings describe each option.
 
 ## Good to know
 
